@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RankNTypes #-}
+{-# LANGUAGE CPP, GADTs, RankNTypes #-}
 module Clash.Clashilator.Cabal
     ( BuildHook
     , ComponentHook
@@ -12,20 +12,33 @@ import Distribution.Simple.BuildTarget
 import Distribution.Simple.Setup
 import Distribution.Simple.Register
 import Distribution.Types.ComponentRequestedSpec
+#if MIN_VERSION_Cabal(3,14,0)
+import Distribution.Utils.Path (getSymbolicPath)
+#endif
 
 import Distribution.Types.Lens
 import Control.Lens hiding ((<.>))
 import Control.Monad (unless, when)
+import System.Directory (doesDirectoryExist)
 
 type BuildHook = PackageDescription -> LocalBuildInfo -> UserHooks -> BuildFlags -> IO ()
 type ComponentHook = LocalBuildInfo -> BuildFlags -> Component -> IO BuildInfo
+
+#if !MIN_VERSION_Cabal(3,14,0)
+getSymbolicPath' :: FilePath -> FilePath
+getSymbolicPath' = id
+#else
+getSymbolicPath' = getSymbolicPath
+#endif
 
 withComponentHook :: ComponentHook -> BuildHook -> BuildHook
 withComponentHook componentHook nextBuildHook pkg lbi userHooks flags = do
     let reqSpec = componentEnabledSpec lbi
     withAllComponentsInBuildOrder pkg lbi $ \c clbi -> do
-        flags <- return $ restrictBuildFlags pkg c flags
-        when (componentEnabled reqSpec c && not (null $ buildArgs flags)) $ do
+        let restrictedFlags = restrictBuildFlags pkg c flags
+            hasTargets = not . null $ buildArgs restrictedFlags
+
+        when (componentEnabled reqSpec c && hasTargets) $ do
             bi <- componentHook lbi flags c
             pkg <- return $ updateBuildInfo c bi pkg
             nextBuildHook pkg lbi userHooks flags
@@ -34,9 +47,9 @@ packageDBs :: LocalBuildInfo -> BuildFlags -> IO [PackageDB]
 packageDBs lbi flags = do
     pkgdb0 <- do
         let dbPath = internalPackageDBPath lbi distPref
-        existsAlready <- doesPackageDBExist dbPath
+        existsAlready <- doesDirectoryExist (getSymbolicPath' dbPath)
         unless existsAlready $ do
-            createPackageDB verbosity (compiler lbi) (withPrograms lbi) False dbPath
+            createPackageDB verbosity (compiler lbi) (withPrograms lbi) False (getSymbolicPath' dbPath)
         return $ SpecificPackageDB dbPath
     pkgdbs <- absolutePackageDBPaths $ withPackageDB lbi
 
