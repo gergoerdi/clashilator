@@ -36,7 +36,11 @@ withComponentHook componentHook nextBuildHook pkg lbi userHooks flags = do
     let reqSpec = componentEnabledSpec lbi
     withAllComponentsInBuildOrder pkg lbi $ \c clbi -> do
         let restrictedFlags = restrictBuildFlags pkg c flags
-            hasTargets = not . null $ buildArgs restrictedFlags
+#if MIN_VERSION_Cabal(3,14,0)
+        let hasTargets = not . null $ setupTargets (buildCommonFlags restrictedFlags)
+#else
+        let hasTargets = not . null $ buildArgs restrictedFlags
+#endif
 
         when (componentEnabled reqSpec c && hasTargets) $ do
             bi <- componentHook lbi flags c
@@ -51,7 +55,11 @@ packageDBs lbi flags = do
         unless existsAlready $ do
             createPackageDB verbosity (compiler lbi) (withPrograms lbi) False (getSymbolicPath' dbPath)
         return $ SpecificPackageDB dbPath
+#if MIN_VERSION_Cabal(3,14,0)
+    pkgdbs <- absolutePackageDBPaths Nothing $ withPackageDB lbi
+#else
     pkgdbs <- absolutePackageDBPaths $ withPackageDB lbi
+#endif
 
     return $ pkgdb0 : pkgdbs
   where
@@ -85,8 +93,15 @@ updateBuildInfo c bi pkg = foldr ($) pkg $
     ]
 
 restrictBuildFlags :: PackageDescription -> Component -> BuildFlags -> BuildFlags
-restrictBuildFlags pkg c buildFlags = buildFlags
-    { buildArgs = selectedArgs
-    }
+restrictBuildFlags pkg c buildFlags =
+#if MIN_VERSION_Cabal(3,14,0)
+    buildFlags
+        { buildCommonFlags = (buildCommonFlags buildFlags) { setupTargets = selectedArgs }
+        }
+#else
+    buildFlags
+        { buildArgs = selectedArgs
+        }
+#endif
   where
     selectedArgs = [showBuildTarget (packageId pkg) $ BuildTargetComponent $ componentName c]
